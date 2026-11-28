@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 28-11-2026
+### Changed
+- Dependency updates: Dapper 2.1.89 -> 2.1.100, Npgsql 10.0.3 -> 11.0.0, RabbitMQ.Client 7.2.2 -> 7.3.0, Serilog.AspNetCore 10.0.0 -> 11.0.0
+
 ## [0.6.0] - 15-11-2026
 ### Changed
 - Delayed imports now use RabbitMQ 4.4 native delayed delivery: the publisher sets the `x-opt-delivery-time` header (delivery time = request time + configured delay) on the quorum queue, so the harvester no longer needs to hold and requeue messages in a loop
