@@ -179,29 +179,17 @@ namespace komikaan.FileDetector.Services
 
         private async Task ProcessSupplier(DatabaseSupplierConfiguration supplier, CancellationToken cancellationToken)
         {
-            if (supplier.DownloadPending)
+            // An import in flight is skipped so a second request is not published on top of the
+            // first. This used to need a timeout heuristic because a failed import left
+            // download_pending set forever; the lifecycle now releases the request on every
+            // terminal transition, so a pending status here really does mean work in progress.
+            if (supplier.ImportStatus is "queued" or "running")
             {
-                // The supplier is skipped while an import is pending so a second import is not
-                // requested on top of the first. If the request never reaches the harvester
-                // (delayed message expired, consumer wedged, broker restart) nothing ever clears
-                // download_pending and the supplier is never polled again - which is how a
-                // supplier can sit on "Import pending" for weeks. Recover from that by
-                // requesting the import again once the request is old enough.
-                var age = PendingImportAge(supplier);
-                var timeout = PendingImportTimeout(supplier);
-
-                if (age < timeout)
-                {
-                    _logger.LogWarning(
-                        "A download is pending for this supplier ({age:F1}h old, timeout {timeout:F1}h), ignored.",
-                        age.TotalHours, timeout.TotalHours);
-                    return;
-                }
-
-                _logger.LogWarning(
-                    "Import request is abandoned: {age:F1}h old (timeout {timeout:F1}h), state {state}, never imported. Publishing a new request.",
-                    age.TotalHours, timeout.TotalHours, supplier.State);
-                await ProcessNewUpdate(supplier);
+                _logger.LogInformation(
+                    "Import {status} since {since}, not polling {name}",
+                    supplier.ImportStatus,
+                    (supplier.ImportStartedAt ?? supplier.ImportRequestedAt)?.ToString("u") ?? "unknown",
+                    supplier.Name);
                 return;
             }
 
@@ -220,39 +208,6 @@ namespace komikaan.FileDetector.Services
             {
                 _logger.LogWarning("Not outside of the interval. Ignoring");
             }
-        }
-
-        /// <summary>
-        /// How long ago the current import request was published. <c>filedetector_mark_pending</c>
-        /// stamps <c>last_checked</c> when the request is queued, so that is the start of the wait.
-        /// </summary>
-        private static TimeSpan PendingImportAge(DatabaseSupplierConfiguration supplier)
-        {
-            if (supplier.LastCheck == null)
-            {
-                return TimeSpan.MaxValue;
-            }
-
-            return DateTime.UtcNow - supplier.LastCheck.Value.ToUniversalTime();
-        }
-
-        /// <summary>
-        /// How long a pending import request may stay unclaimed before it is treated as lost.
-        /// Configurable through <c>Komikaan:PendingImportTimeoutHours</c>; defaults to twice the
-        /// supplier's polling rate with a floor of six hours, so a slow but healthy import is not
-        /// interrupted while a lost request is still recovered.
-        /// </summary>
-        private TimeSpan PendingImportTimeout(DatabaseSupplierConfiguration supplier)
-        {
-            var configured = _config.GetValue<double?>("Komikaan:PendingImportTimeoutHours");
-            if (configured is > 0)
-            {
-                return TimeSpan.FromHours(configured.Value);
-            }
-
-            var twiceThePollingRate = supplier.PollingRate * 2;
-            var floor = TimeSpan.FromHours(6);
-            return twiceThePollingRate > floor ? twiceThePollingRate : floor;
         }
 
         private async Task ProcessRestSupplier(DatabaseSupplierConfiguration supplier, CancellationToken cancellationToken)
@@ -299,10 +254,19 @@ namespace komikaan.FileDetector.Services
                 _logger.LogError(ex, "Failed a supplier call");
             }
 
-            await _gtfsContext.MarkAsCheckedAsync(supplier);
+            string? newETag = null;
+            DateTimeOffset? upstreamModified = null;
+
+            if (response == null)
+            {
+                await _gtfsContext.MarkPollFailedAsync(supplier, "no response from supplier");
+            }
+
+            supplier.LastPolledAt = DateTimeOffset.UtcNow;
             if (response != null)
             {
-                var newETag = response.Headers?.ETag?.Tag;
+                newETag = response.Headers?.ETag?.Tag;
+                upstreamModified = response.Content?.Headers?.LastModified;
 
                 if (!string.IsNullOrWhiteSpace(newETag))
                 {
@@ -332,20 +296,20 @@ namespace komikaan.FileDetector.Services
                     else
                     {
                         // Fallback to Last-Modified header when no ETag provided
-                        var lastModifiedHeader = response.Content?.Headers?.LastModified;
                         var lastModified = DateTime.UtcNow - TimeSpan.FromHours(24);
 
-                        if (lastModifiedHeader != null)
+                        if (upstreamModified != null)
                         {
-                            _logger.LogInformation("Last modified is currently {data}", lastModifiedHeader);
-                            lastModified = lastModifiedHeader!.Value.DateTime;
+                            _logger.LogInformation("Last modified is currently {data}", upstreamModified);
+                            lastModified = upstreamModified.Value.DateTime;
                         }
                         else
                         {
                             _logger.LogInformation("No last modified header found (or it was empty). Assuming last modified is an arbitrary 24 hours ago.");
                         }
 
-                        if (lastModified >= supplier.LastUpdated)
+                        // No stored upstream timestamp means we have never seen this file.
+                        if (supplier.UpstreamModifiedAt is null || lastModified >= supplier.UpstreamModifiedAt.Value.UtcDateTime)
                         {
                             await ProcessNewUpdate(supplier);
                         }
@@ -354,11 +318,19 @@ namespace komikaan.FileDetector.Services
                 else
                 {
                     _logger.LogError("Failed, {code} - {phrase}", response.StatusCode, response.ReasonPhrase);
-                    await _gtfsContext.MarkAsFailedAsync(supplier);
+                    await _gtfsContext.MarkPollFailedAsync(
+                        supplier,
+                        $"{(int)response.StatusCode} {response.ReasonPhrase}".Trim());
+                    return;
                 }
             }
-            
-            supplier.LastCheck = DateTimeOffset.UtcNow;
+
+            // Persist the poll result including the upstream timestamp, so a supplier that only
+            // sends Last-Modified is not re-imported on every cycle.
+            await _gtfsContext.MarkPolledAsync(
+                supplier,
+                upstreamModified,
+                newETag ?? supplier.ETag);
         }
 
         private async Task ProcessNewUpdate(DatabaseSupplierConfiguration supplier)
@@ -366,7 +338,7 @@ namespace komikaan.FileDetector.Services
             _logger.LogInformation("A new file has been detected! Notifying a harvester");
             supplier.QueuedImportId = Guid.NewGuid();
             supplier.ImportRequestedAt = DateTimeOffset.UtcNow;
-            await _gtfsContext.MarkAsPendingAsync(supplier);
+            await _gtfsContext.MarkQueuedAsync(supplier, supplier.QueuedImportId, supplier.ETag);
             await NotifyHarverster(supplier);
             _logger.LogInformation("Notified a harvester!");
         }

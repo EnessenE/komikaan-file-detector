@@ -14,6 +14,40 @@ public class DatabaseSupplierConfiguration
 
     public string Url { get; set; } = null!;
 
+    /// <summary>
+    /// Upstream Last-Modified, recorded on every poll. Null means the supplier never sent one;
+    /// the old <c>last_updated</c> column kept a 1970 default for those, which made every
+    /// Last-Modified supplier look new forever.
+    /// </summary>
+    public DateTimeOffset? UpstreamModifiedAt { get; set; }
+
+    /// <summary>
+    /// Lifecycle: idle | queued | running | succeeded | failed. Non-null exactly while
+    /// queued or running; this replaces the old download_pending boolean, which nothing
+    /// cleared after a failed import.
+    /// </summary>
+    public string ImportStatus { get; set; } = "idle";
+
+    public Guid? ActiveImportId { get; set; }
+
+    /// <summary>When the current request was queued. This, not the last poll time, is the age of a pending import.</summary>
+    public DateTimeOffset? ImportRequestedAt { get; set; }
+
+    public DateTimeOffset? ImportStartedAt { get; set; }
+
+    public DateTimeOffset? LastPolledAt { get; set; }
+
+    public DateTimeOffset? LastPollFailedAt { get; set; }
+
+    public string? LastPollError { get; set; }
+
+    public DateTimeOffset? LastSuccessAt { get; set; }
+
+    public DateTimeOffset? LastFailureAt { get; set; }
+
+    public string? LastFailureReason { get; set; }
+
+    // ---- legacy columns, still selected so an older API/UI keeps working ----------
     public DateTimeOffset LastUpdated { get; set; }
 
     public bool DownloadPending { get; set; } = false;
@@ -41,7 +75,6 @@ public class DatabaseSupplierConfiguration
 
     public Guid QueuedImportId { get; set; } = Guid.Empty;
     public TimeSpan? DelayImportBy { get; set; }
-    public DateTimeOffset ImportRequestedAt { get; set; }
     public string? HeaderKey { get; set; }
     public string? HeaderValue { get; set; }
 }

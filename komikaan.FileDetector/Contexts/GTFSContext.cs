@@ -29,51 +29,46 @@ namespace komikaan.FileDetector.Contexts
             _dataSource = builder.Build();
         }
 
-        public async Task MarkAsPendingAsync(DatabaseSupplierConfiguration config)
+        private async Task TransitionAsync(DatabaseSupplierConfiguration config, string evt, string? activity = null, string? reason = null, Guid? importId = null, DateTimeOffset? upstreamModifiedAt = null, string? etag = null)
         {
             using var dbConnection = _dataSource.CreateConnection();
 
             await dbConnection.ExecuteAsync(
-             @"CALL public.filedetector_mark_pending(@data_origin, @state, @uuid, @etag)",
+             @"CALL public.import_transition(
+                    p_name => @p_name,
+                    p_event => @p_event,
+                    p_activity => @p_activity,
+                    p_reason => @p_reason,
+                    p_import_id => @p_import_id,
+                    p_upstream_modified_at => @p_upstream_modified_at,
+                    p_etag => @p_etag)",
                 new
                 {
-                    data_origin = config.Name,
-                    state = "Import pending",
-                    uuid = config.QueuedImportId,
-                    etag = config.ETag
+                    p_name = config.Name,
+                    p_event = evt,
+                    p_activity = activity,
+                    p_reason = reason,
+                    p_import_id = importId,
+                    p_upstream_modified_at = upstreamModifiedAt,
+                    p_etag = etag
                 },
                  commandType: CommandType.Text
              );
         }
-        public async Task MarkAsFailedAsync(DatabaseSupplierConfiguration config)
-        {
-            using var dbConnection = _dataSource.CreateConnection();
 
-            await dbConnection.ExecuteAsync(
-             @"CALL public.filedetector_mark_failed(@data_origin, @state)",
-                new
-                {
-                    data_origin = config.Name,
-                    state = "Couldn't find a file"
-                },
-                 commandType: CommandType.Text
-             );
-        }
+        /// <summary>
+        /// Records a completed poll: when it happened, the upstream Last-Modified and the ETag.
+        /// Passing them here is what keeps upstream_modified_at current for suppliers that only
+        /// send Last-Modified, instead of comparing against a column frozen in 1970.
+        /// </summary>
+        public Task MarkPolledAsync(DatabaseSupplierConfiguration config, DateTimeOffset? upstreamModifiedAt, string? etag)
+            => TransitionAsync(config, "polled", upstreamModifiedAt: upstreamModifiedAt, etag: etag);
 
+        public Task MarkPollFailedAsync(DatabaseSupplierConfiguration config, string reason)
+            => TransitionAsync(config, "poll_failed", reason: reason);
 
-        public async Task MarkAsCheckedAsync(DatabaseSupplierConfiguration config)
-        {
-            using var dbConnection = _dataSource.CreateConnection();
-
-            await dbConnection.ExecuteAsync(
-             @"CALL public.filedetector_mark_checked(@data_origin)",
-                new
-                {
-                    data_origin = config.Name,
-                },
-                 commandType: CommandType.Text
-             );
-        }
+        public Task MarkQueuedAsync(DatabaseSupplierConfiguration config, Guid importId, string? etag)
+            => TransitionAsync(config, "queued", importId: importId, etag: etag);
 
         internal async Task<IEnumerable<DatabaseSupplierConfiguration>> GetAllSuppliersAsync()
         {
