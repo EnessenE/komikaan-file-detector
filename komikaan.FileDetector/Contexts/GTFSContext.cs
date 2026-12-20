@@ -1,6 +1,7 @@
 ﻿using Dapper;
 using komikaan.Common.Enums;
 using komikaan.Common.Models;
+using komikaan.Common.Enums;
 using Npgsql;
 using System.Data;
 
@@ -24,6 +25,7 @@ namespace komikaan.FileDetector.Contexts
 
             SqlMapper.AddTypeHandler(new IntEnumHandler<RetrievalType>());
             SqlMapper.AddTypeHandler(new IntEnumHandler<SupplierType>());
+            SqlMapper.AddTypeHandler(new TextEnumHandler<ImportStatus>());
 
             // Build the NpgsqlDataSource
             _dataSource = builder.Build();
@@ -76,6 +78,29 @@ namespace komikaan.FileDetector.Contexts
 
             return await dbConnection.QueryAsync<DatabaseSupplierConfiguration>(@"SELECT * FROM public.filedetector_get_all_suppliers()");
         }
+    }
+}
+
+/// <summary>
+/// Maps a text column to an enum ignoring case. Dapper's built-in handling expects the stored text
+/// to match a member name exactly, and the schema stores the lifecycle lower-case
+/// (<c>queued</c>).
+/// </summary>
+public class TextEnumHandler<T> : SqlMapper.TypeHandler<T> where T : struct, Enum
+{
+    public override void SetValue(IDbDataParameter parameter, T value)
+        => parameter.Value = value.ToString().ToLowerInvariant();
+
+    public override T Parse(object value)
+    {
+        return value switch
+        {
+            T typed => typed,
+            string text => Enum.TryParse<T>(text, ignoreCase: true, out var parsed)
+                ? parsed
+                : throw new DataException($"'{text}' is not a valid {typeof(T).Name}"),
+            _ => throw new DataException($"Cannot convert {value?.GetType().Name ?? "null"} to {typeof(T).Name}")
+        };
     }
 }
 

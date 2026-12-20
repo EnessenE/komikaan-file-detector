@@ -1,4 +1,5 @@
 ﻿using komikaan.FileDetector.Contexts;
+using StatusEnum = komikaan.Common.Enums.ImportStatus;
 using System.Net;
 using System.Collections.Concurrent;
 using System.Net.Http.Headers;
@@ -183,7 +184,7 @@ namespace komikaan.FileDetector.Services
             // first. This used to need a timeout heuristic because a failed import left
             // download_pending set forever; the lifecycle now releases the request on every
             // terminal transition, so a pending status here really does mean work in progress.
-            if (supplier.ImportStatus is "queued" or "running")
+            if (supplier.ImportStatus is StatusEnum.Queued or StatusEnum.Running)
             {
                 _logger.LogInformation(
                     "Import {status} since {since}, not polling {name}",

@@ -1,4 +1,5 @@
 ﻿using komikaan.Common.Enums;
+using komikaan.Common.Enums;
 using System.ComponentModel.DataAnnotations;
 
 public class DatabaseSupplierConfiguration
@@ -22,11 +23,10 @@ public class DatabaseSupplierConfiguration
     public DateTimeOffset? UpstreamModifiedAt { get; set; }
 
     /// <summary>
-    /// Lifecycle: idle | queued | running | succeeded | failed. Non-null exactly while
-    /// queued or running; this replaces the old download_pending boolean, which nothing
-    /// cleared after a failed import.
+    /// Lifecycle. Queued or running means an import is in flight; the old download_pending
+    /// boolean meant the same thing but nothing cleared it after a failed import.
     /// </summary>
-    public string ImportStatus { get; set; } = "idle";
+    public ImportStatus ImportStatus { get; set; } = ImportStatus.Idle;
 
     public Guid? ActiveImportId { get; set; }
 
