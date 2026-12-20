@@ -179,28 +179,80 @@ namespace komikaan.FileDetector.Services
 
         private async Task ProcessSupplier(DatabaseSupplierConfiguration supplier, CancellationToken cancellationToken)
         {
-            if (!supplier.DownloadPending)
+            if (supplier.DownloadPending)
             {
-                if (supplier.LastCheck == null || DateTime.UtcNow - supplier.LastCheck!.Value.ToUniversalTime() >= supplier.PollingRate)
+                // The supplier is skipped while an import is pending so a second import is not
+                // requested on top of the first. If the request never reaches the harvester
+                // (delayed message expired, consumer wedged, broker restart) nothing ever clears
+                // download_pending and the supplier is never polled again - which is how a
+                // supplier can sit on "Import pending" for weeks. Recover from that by
+                // requesting the import again once the request is old enough.
+                var age = PendingImportAge(supplier);
+                var timeout = PendingImportTimeout(supplier);
+
+                if (age < timeout)
                 {
-                    if (supplier.RetrievalType == Common.Enums.RetrievalType.REST)
-                    {
-                        await ProcessRestSupplier(supplier, cancellationToken);
-                    }
-                    else
-                    {
-                        _logger.LogWarning("Not supported as type was set to {type}, bye!", supplier.RetrievalType);
-                    }
+                    _logger.LogWarning(
+                        "A download is pending for this supplier ({age:F1}h old, timeout {timeout:F1}h), ignored.",
+                        age.TotalHours, timeout.TotalHours);
+                    return;
+                }
+
+                _logger.LogWarning(
+                    "Import request is abandoned: {age:F1}h old (timeout {timeout:F1}h), state {state}, never imported. Publishing a new request.",
+                    age.TotalHours, timeout.TotalHours, supplier.State);
+                await ProcessNewUpdate(supplier);
+                return;
+            }
+
+            if (supplier.LastCheck == null || DateTime.UtcNow - supplier.LastCheck!.Value.ToUniversalTime() >= supplier.PollingRate)
+            {
+                if (supplier.RetrievalType == Common.Enums.RetrievalType.REST)
+                {
+                    await ProcessRestSupplier(supplier, cancellationToken);
                 }
                 else
                 {
-                    _logger.LogWarning("Not outside of the interval. Ignoring");
+                    _logger.LogWarning("Not supported as type was set to {type}, bye!", supplier.RetrievalType);
                 }
             }
             else
             {
-                _logger.LogWarning("A download is pending for this supplier, ignored.");
+                _logger.LogWarning("Not outside of the interval. Ignoring");
             }
+        }
+
+        /// <summary>
+        /// How long ago the current import request was published. <c>filedetector_mark_pending</c>
+        /// stamps <c>last_checked</c> when the request is queued, so that is the start of the wait.
+        /// </summary>
+        private static TimeSpan PendingImportAge(DatabaseSupplierConfiguration supplier)
+        {
+            if (supplier.LastCheck == null)
+            {
+                return TimeSpan.MaxValue;
+            }
+
+            return DateTime.UtcNow - supplier.LastCheck.Value.ToUniversalTime();
+        }
+
+        /// <summary>
+        /// How long a pending import request may stay unclaimed before it is treated as lost.
+        /// Configurable through <c>Komikaan:PendingImportTimeoutHours</c>; defaults to twice the
+        /// supplier's polling rate with a floor of six hours, so a slow but healthy import is not
+        /// interrupted while a lost request is still recovered.
+        /// </summary>
+        private TimeSpan PendingImportTimeout(DatabaseSupplierConfiguration supplier)
+        {
+            var configured = _config.GetValue<double?>("Komikaan:PendingImportTimeoutHours");
+            if (configured is > 0)
+            {
+                return TimeSpan.FromHours(configured.Value);
+            }
+
+            var twiceThePollingRate = supplier.PollingRate * 2;
+            var floor = TimeSpan.FromHours(6);
+            return twiceThePollingRate > floor ? twiceThePollingRate : floor;
         }
 
         private async Task ProcessRestSupplier(DatabaseSupplierConfiguration supplier, CancellationToken cancellationToken)
