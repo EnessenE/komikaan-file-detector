@@ -1,4 +1,5 @@
 ﻿using komikaan.Common.Enums;
+using komikaan.Common.Enums;
 using System.ComponentModel.DataAnnotations;
 
 public class DatabaseSupplierConfiguration
@@ -14,6 +15,39 @@ public class DatabaseSupplierConfiguration
 
     public string Url { get; set; } = null!;
 
+    /// <summary>
+    /// Upstream Last-Modified, recorded on every poll. Null means the supplier never sent one;
+    /// the old <c>last_updated</c> column kept a 1970 default for those, which made every
+    /// Last-Modified supplier look new forever.
+    /// </summary>
+    public DateTimeOffset? UpstreamModifiedAt { get; set; }
+
+    /// <summary>
+    /// Lifecycle. Queued or running means an import is in flight; the old download_pending
+    /// boolean meant the same thing but nothing cleared it after a failed import.
+    /// </summary>
+    public ImportStatus ImportStatus { get; set; } = ImportStatus.Idle;
+
+    public Guid? ActiveImportId { get; set; }
+
+    /// <summary>When the current request was queued. This, not the last poll time, is the age of a pending import.</summary>
+    public DateTimeOffset? ImportRequestedAt { get; set; }
+
+    public DateTimeOffset? ImportStartedAt { get; set; }
+
+    public DateTimeOffset? LastPolledAt { get; set; }
+
+    public DateTimeOffset? LastPollFailedAt { get; set; }
+
+    public string? LastPollError { get; set; }
+
+    public DateTimeOffset? LastSuccessAt { get; set; }
+
+    public DateTimeOffset? LastFailureAt { get; set; }
+
+    public string? LastFailureReason { get; set; }
+
+    // ---- legacy columns, still selected so an older API/UI keeps working ----------
     public DateTimeOffset LastUpdated { get; set; }
 
     public bool DownloadPending { get; set; } = false;
@@ -41,7 +75,6 @@ public class DatabaseSupplierConfiguration
 
     public Guid QueuedImportId { get; set; } = Guid.Empty;
     public TimeSpan? DelayImportBy { get; set; }
-    public DateTimeOffset ImportRequestedAt { get; set; }
     public string? HeaderKey { get; set; }
     public string? HeaderValue { get; set; }
 }

@@ -98,7 +98,8 @@ namespace komikaan.FileDetector.Contexts
             {
                 // RabbitMQ 4.4+ holds the message in the (quorum) queue until this time,
                 // instead of the consumer delaying and requeueing it in a loop.
-                var deliveryTime = supplier.ImportRequestedAt + delay;
+                // ImportRequestedAt is nullable now that the lifecycle owns it; fall back to now.
+                var deliveryTime = (supplier.ImportRequestedAt ?? DateTimeOffset.UtcNow) + delay;
                 if (deliveryTime > DateTimeOffset.UtcNow)
                 {
                     properties.Headers = new Dictionary<string, object?>
