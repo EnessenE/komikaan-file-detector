@@ -7,6 +7,10 @@ EXPOSE 443
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
+# komikaan.Common comes from ./packages (see nuget.config), so the config and the vendored
+# package have to be copied before restore runs.
+COPY ["nuget.config", "./"]
+COPY ["packages/", "./packages/"]
 COPY ["komikaan.FileDetector/komikaan.FileDetector.csproj", "komikaan.FileDetector/"]
 RUN dotnet restore "komikaan.FileDetector/komikaan.FileDetector.csproj"
 COPY . .
