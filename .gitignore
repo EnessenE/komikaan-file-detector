@@ -396,8 +396,3 @@ FodyWeavers.xsd
 
 # JetBrains Rider
 *.sln.iml
-
-# Vendored NuGet package: komikaan.Common is shipped as a release asset
-# (see nuget.config), so it is committed on purpose despite the packages/ rule above.
-!packages/
-!packages/*.nupkg
