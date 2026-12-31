@@ -198,7 +198,7 @@ namespace komikaan.FileDetector.Services
             {
                 if (supplier.RetrievalType == Common.Enums.RetrievalType.REST)
                 {
-                    await ProcessRestSupplier(supplier, cancellationToken);
+                    await ProcessRestSupplier(supplier.ForPoll(DateTime.UtcNow), cancellationToken);
                 }
                 else
                 {

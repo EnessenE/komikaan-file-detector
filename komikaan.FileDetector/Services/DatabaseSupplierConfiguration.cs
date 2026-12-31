@@ -1,6 +1,7 @@
 ﻿using komikaan.Common.Enums;
 using komikaan.Common.Enums;
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 
 public class DatabaseSupplierConfiguration
 {
@@ -77,4 +78,16 @@ public class DatabaseSupplierConfiguration
     public TimeSpan? DelayImportBy { get; set; }
     public string? HeaderKey { get; set; }
     public string? HeaderValue { get; set; }
+
+    internal DatabaseSupplierConfiguration ForPoll(DateTime utcNow)
+    {
+        const string placeholder = "CUR_YEAR";
+        if (Url is null || !Url.Contains(placeholder, StringComparison.Ordinal))
+            return this;
+
+        // Poll and queue the same URL without replacing the template for future polls.
+        var poll = (DatabaseSupplierConfiguration)MemberwiseClone();
+        poll.Url = Url.Replace(placeholder, utcNow.ToString("yyyy", CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        return poll;
+    }
 }
